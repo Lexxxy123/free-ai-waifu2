@@ -40,7 +40,57 @@ export async function createAvatar(container: HTMLElement, modelUrl: string): Pr
   const vrm = gltf.userData.vrm as VRM | undefined;
   if (!vrm) throw new Error("The model file is not a valid VRM.");
   VRMUtils.removeUnnecessaryJoints(gltf.scene);
-  scene.add(vrm.scene);
+
+  // ---- Pivot + facing ----
+  // This model is exported facing away from the camera (-z), so turn it 180° to face the viewer.
+  // The pivot also lets the user drag to spin the model.
+  const pivot = new THREE.Group();
+  pivot.rotation.y = Math.PI;
+  scene.add(pivot);
+  pivot.add(vrm.scene);
+
+  // Drag-to-spin: pointer drag rotates the pivot, with inertia after release.
+  const el = renderer.domElement;
+  const spin = { dragging: false, lastX: 0, lastY: 0, velX: 0, velY: 0 };
+  const onPointerDown = (e: PointerEvent) => {
+    spin.dragging = true;
+    spin.lastX = e.clientX;
+    spin.lastY = e.clientY;
+    spin.velX = 0;
+    spin.velY = 0;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // pointer already released
+    }
+    el.style.cursor = "grabbing";
+  };
+  const onPointerMove = (e: PointerEvent) => {
+    if (!spin.dragging) return;
+    const dx = e.clientX - spin.lastX;
+    const dy = e.clientY - spin.lastY;
+    spin.lastX = e.clientX;
+    spin.lastY = e.clientY;
+    pivot.rotation.y += dx * 0.01;
+    spin.velY = dx * 0.01;
+    pivot.rotation.x = Math.max(-0.5, Math.min(0.5, pivot.rotation.x + dy * 0.008));
+    spin.velX = dy * 0.008;
+  };
+  const onPointerUp = (e: PointerEvent) => {
+    if (!spin.dragging) return;
+    spin.dragging = false;
+    try {
+      el.releasePointerCapture(e.pointerId);
+    } catch {
+      // pointer already released
+    }
+    el.style.cursor = "grab";
+  };
+  el.addEventListener("pointerdown", onPointerDown);
+  el.addEventListener("pointermove", onPointerMove);
+  el.addEventListener("pointerup", onPointerUp);
+  el.addEventListener("pointercancel", onPointerUp);
+  el.style.cursor = "grab";
 
   // Lower the arms from the T-pose to a relaxed stance. Each upper arm is rotated so that
   // its bone direction (shoulder -> elbow) points down and slightly outward, computed from
@@ -152,6 +202,14 @@ export async function createAvatar(container: HTMLElement, modelUrl: string): Pr
       head.rotation.x = Math.sin(elapsed * 0.9) * 0.02;
     }
 
+    // Spin inertia: keep rotating a little after the user lets go, then settle.
+    if (!spin.dragging) {
+      pivot.rotation.y += spin.velY * 60 * delta;
+      pivot.rotation.x = Math.max(-0.5, Math.min(0.5, pivot.rotation.x + spin.velX * 60 * delta));
+      spin.velY *= 0.92;
+      spin.velX *= 0.92;
+    }
+
     vrm.update(delta);
     renderer.render(scene, camera);
   };
@@ -189,6 +247,10 @@ export async function createAvatar(container: HTMLElement, modelUrl: string): Pr
   const dispose = () => {
     cancelAnimationFrame(frameId);
     resizeObserver.disconnect();
+    el.removeEventListener("pointerdown", onPointerDown);
+    el.removeEventListener("pointermove", onPointerMove);
+    el.removeEventListener("pointerup", onPointerUp);
+    el.removeEventListener("pointercancel", onPointerUp);
     stop();
     void audioCtx.close();
     renderer.dispose();
