@@ -1,0 +1,193 @@
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { VRM, VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
+
+export interface AvatarHandle {
+  /** Play encoded audio (mp3/wav) and move the mouth in sync with its loudness. Resolves when playback ends. */
+  speak(audio: ArrayBuffer): Promise<void>;
+  /** Stop current speech immediately. */
+  stop(): void;
+  isSpeaking(): boolean;
+  dispose(): void;
+}
+
+/**
+ * Loads a VRM model into `container` and runs the render loop.
+ * Lip sync: the audio is routed through an AnalyserNode; its loudness drives the VRM "aa" (mouth open) blendshape.
+ */
+export async function createAvatar(container: HTMLElement, modelUrl: string): Promise<AvatarHandle> {
+  // ---- Three.js scene ----
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(25, 1, 0.1, 20);
+  camera.position.set(0, 1.2, 3.6);
+  camera.lookAt(0, 0.95, 0);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8899bb, 2.0));
+  const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
+  keyLight.position.set(1, 2, 2);
+  scene.add(keyLight);
+
+  // ---- Load the VRM ----
+  const loader = new GLTFLoader();
+  loader.register((parser) => new VRMLoaderPlugin(parser));
+  const gltf = await loader.loadAsync(modelUrl);
+  const vrm = gltf.userData.vrm as VRM | undefined;
+  if (!vrm) throw new Error("The model file is not a valid VRM.");
+  VRMUtils.removeUnnecessaryJoints(gltf.scene);
+  scene.add(vrm.scene);
+
+  // Lower the arms from the T-pose to a relaxed stance. Each upper arm is rotated so that
+  // its bone direction (shoulder -> elbow) points down and slightly outward, computed from
+  // the real bone positions so it works for any model's arm proportions.
+  scene.updateMatrixWorld(true);
+  const down = new THREE.Vector3(0, -1, 0);
+  const relaxArm = (upperName: "leftUpperArm" | "rightUpperArm", lowerName: "leftLowerArm" | "rightLowerArm") => {
+    const upper = vrm.humanoid.getNormalizedBoneNode(upperName);
+    const lower = vrm.humanoid.getNormalizedBoneNode(lowerName);
+    if (!upper || !lower || !upper.parent) return;
+    const upperPos = upper.getWorldPosition(new THREE.Vector3());
+    const lowerPos = lower.getWorldPosition(new THREE.Vector3());
+    const dir = lowerPos.sub(upperPos).normalize();
+    const side = Math.sign(dir.x) || 1;
+    const target = new THREE.Vector3(side * 0.35, -1, 0).normalize();
+    const worldQ = upper.getWorldQuaternion(new THREE.Quaternion());
+    const parentQ = upper.parent.getWorldQuaternion(new THREE.Quaternion());
+    const newWorldQ = new THREE.Quaternion().setFromUnitVectors(dir, target).multiply(worldQ);
+    upper.quaternion.copy(parentQ.invert().multiply(newWorldQ));
+    upper.updateMatrixWorld(true);
+  };
+  relaxArm("leftUpperArm", "leftLowerArm");
+  relaxArm("rightUpperArm", "rightLowerArm");
+  const head = vrm.humanoid.getNormalizedBoneNode("head");
+
+  // ---- Resizing ----
+  const resize = () => {
+    const w = Math.max(container.clientWidth, 1);
+    const h = Math.max(container.clientHeight, 1);
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  };
+  resize();
+  const resizeObserver = new ResizeObserver(resize);
+  resizeObserver.observe(container);
+
+  // ---- Audio: playback + analysis for lip sync ----
+  const audioCtx = new AudioContext();
+  const analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 512;
+  analyser.smoothingTimeConstant = 0.3;
+  analyser.connect(audioCtx.destination);
+  const samples = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+  let activeSource: AudioBufferSourceNode | null = null;
+
+  const currentLevel = (): number => {
+    if (!activeSource) return 0;
+    analyser.getByteTimeDomainData(samples);
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const x = (samples[i] - 128) / 128;
+      sum += x * x;
+    }
+    const rms = Math.sqrt(sum / samples.length);
+    return Math.min(1, Math.max(0, (rms - 0.01) * 5));
+  };
+
+  // ---- Animation loop ----
+  let lastTime = performance.now();
+  let elapsed = 0;
+  let mouth = 0;
+  let nextBlinkAt = 2 + Math.random() * 3;
+  let blinkTime = -1;
+  let frameId = 0;
+
+  const tick = () => {
+    frameId = requestAnimationFrame(tick);
+    const now = performance.now();
+    const delta = Math.min((now - lastTime) / 1000, 0.1);
+    lastTime = now;
+    elapsed += delta;
+    const em = vrm.expressionManager;
+
+    // Mouth: open fast on loud sounds, close more slowly.
+    const target = currentLevel();
+    mouth += (target - mouth) * (target > mouth ? 0.6 : 0.25);
+    em?.setValue("aa", mouth);
+    em?.setValue("oh", mouth * 0.15);
+
+    // Blink every few seconds.
+    if (blinkTime < 0 && elapsed >= nextBlinkAt) blinkTime = 0;
+    let blink = 0;
+    if (blinkTime >= 0) {
+      blinkTime += delta;
+      const p = blinkTime / 0.2;
+      blink = p < 0.5 ? p * 2 : Math.max(0, (1 - p) * 2);
+      if (p >= 1) {
+        blinkTime = -1;
+        nextBlinkAt = elapsed + 2 + Math.random() * 4;
+      }
+    }
+    em?.setValue("blink", blink);
+
+    // Idle motion: gentle head sway.
+    if (head) {
+      head.rotation.y = Math.sin(elapsed * 0.6) * 0.06;
+      head.rotation.x = Math.sin(elapsed * 0.9) * 0.02;
+    }
+
+    vrm.update(delta);
+    renderer.render(scene, camera);
+  };
+  tick();
+
+  // ---- Speech ----
+  const speak = async (audio: ArrayBuffer): Promise<void> => {
+    stop();
+    if (audioCtx.state === "suspended") await audioCtx.resume();
+    const buffer = await audioCtx.decodeAudioData(audio.slice(0));
+    return new Promise<void>((resolve) => {
+      const source = audioCtx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(analyser);
+      source.onended = () => {
+        if (activeSource === source) activeSource = null;
+        resolve();
+      };
+      activeSource = source;
+      source.start();
+    });
+  };
+
+  function stop() {
+    if (!activeSource) return;
+    const source = activeSource;
+    activeSource = null;
+    try {
+      source.stop();
+    } catch {
+      // already ended
+    }
+  }
+
+  const dispose = () => {
+    cancelAnimationFrame(frameId);
+    resizeObserver.disconnect();
+    stop();
+    void audioCtx.close();
+    renderer.dispose();
+    renderer.domElement.remove();
+    VRMUtils.deepDispose(vrm.scene);
+  };
+
+  return {
+    speak,
+    stop,
+    isSpeaking: () => activeSource !== null,
+    dispose,
+  };
+}
