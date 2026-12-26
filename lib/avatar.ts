@@ -24,8 +24,9 @@ export async function createAvatar(container: HTMLElement, modelUrl: string): Pr
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(25, 1, 0.1, 20);
-  camera.position.set(0, 1.2, 3.6);
-  camera.lookAt(0, 0.95, 0);
+  // Framing tuned for a full-height (~1.6m) anime-girl VRM; move back/up if a model is taller.
+  camera.position.set(0, 1.35, 4.0);
+  camera.lookAt(0, 0.85, 0);
 
   scene.add(new THREE.HemisphereLight(0xffffff, 0x8899bb, 2.0));
   const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
@@ -64,6 +65,14 @@ export async function createAvatar(container: HTMLElement, modelUrl: string): Pr
   relaxArm("leftUpperArm", "leftLowerArm");
   relaxArm("rightUpperArm", "rightLowerArm");
   const head = vrm.humanoid.getNormalizedBoneNode("head");
+
+  // Pick the blend shape that actually drives the mouth on this model. VRM models use
+  // "aa" for a wide-open mouth, but some (e.g. VRM 0.x) expose it as "a" or "o" instead.
+  // getValue() returns null for expressions the model doesn't have, so test each candidate.
+  const em0 = vrm.expressionManager;
+  const MOUTH_CANDIDATES = ["aa", "a", "oh", "o"];
+  const mouthExpr =
+    em0 ? MOUTH_CANDIDATES.find((name) => em0.getValue(name) !== null) ?? "aa" : "aa";
 
   // ---- Resizing ----
   const resize = () => {
@@ -117,8 +126,11 @@ export async function createAvatar(container: HTMLElement, modelUrl: string): Pr
     // Mouth: open fast on loud sounds, close more slowly.
     const target = currentLevel();
     mouth += (target - mouth) * (target > mouth ? 0.6 : 0.25);
-    em?.setValue("aa", mouth);
-    em?.setValue("oh", mouth * 0.15);
+    em?.setValue(mouthExpr, mouth);
+    // Round the lips slightly when the model has a separate "oh" shape (no-op otherwise).
+    if (mouthExpr !== "oh" && em && em.getValue("oh") !== null) {
+      em.setValue("oh", mouth * 0.15);
+    }
 
     // Blink every few seconds.
     if (blinkTime < 0 && elapsed >= nextBlinkAt) blinkTime = 0;
