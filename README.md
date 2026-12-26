@@ -3,10 +3,10 @@
 A 3D AI waifu you can talk to. Type (or speak) to her, and she replies with her own voice while her
 mouth opens and closes in sync with the audio.
 
-- **3D avatar:** VRM model rendered with three.js + `@pixiv/three-vrm`. Default model is *Seed-san*
-  (`public/models/seed-san.vrm`, CC0 1.0, from the VRM Consortium / pixiv samples, via
-  github.com/ekLuke/OtakuSoul). Swap in any VRM by replacing the file and the `MODEL_URL` in
-  `components/WaifuApp.tsx`.
+- **3D avatar:** VRM model rendered with three.js + `@pixiv/three-vrm`. Default model is **Mirai Komachi**
+  (`public/models/miraikomachi.vrm`), a full-height anime-girl VRM by Bandai Namco (non-commercial
+  license, see Credits). `public/models/seed-san.vrm` (CC0) is still included as an alternative.
+  Swap in any VRM by replacing the file and the `MODEL_URL` in `components/WaifuApp.tsx`.
 - **Voice:** [Deepgram](https://deepgram.com) Aura-2 text-to-speech (`/api/tts`).
 - **Mic input:** Deepgram Nova-3 speech-to-text (`/api/stt`). Click *Mic*, talk, click again.
 - **AI brain:** any OpenAI-compatible chat API. Default is Groq's free tier (`/api/chat`).
@@ -38,4 +38,6 @@ Import this repo in Vercel (framework preset: Next.js) and add the variables abo
 
 ## Credits
 
+- Mirai Komachi VRM model: Copyright (c) BANDAI NAMCO Studios Inc. — 3D model data may be used as an
+  asset for non-commercial creative/research work. See the license notice included with the model.
 - Seed-san model: VRM Consortium / pixiv Inc. (CC0 1.0)

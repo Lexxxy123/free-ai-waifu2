@@ -6,7 +6,7 @@ import { ASSISTANT_NAME } from "@/lib/persona";
 
 type Message = { id: number; role: "user" | "assistant" | "error"; content: string };
 
-const MODEL_URL = "/models/seed-san.vrm";
+const MODEL_URL = "/models/miraikomachi.vrm";
 
 async function readError(res: Response): Promise<string> {
   try {
@@ -238,7 +238,7 @@ export default function WaifuApp() {
             Send
           </button>
         </form>
-        <div className="hint">Enter to send · Mic to talk · Voice by Deepgram · Model: Seed-san (VRM, CC0)</div>
+        <div className="hint">Enter to send · Mic to talk · Voice by Deepgram · Model: Mirai Komachi (VRM)</div>
       </section>
     </main>
   );
