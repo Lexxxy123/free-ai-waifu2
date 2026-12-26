@@ -238,7 +238,7 @@ export default function WaifuApp() {
             Send
           </button>
         </form>
-        <div className="hint">Enter to send · Mic to talk · Voice by Deepgram · Model: Mirai Komachi (VRM)</div>
+        <div className="hint">Drag the model to spin it · Enter to send · Mic to talk · Voice by Deepgram · Model: Mirai Komachi (VRM)</div>
       </section>
     </main>
   );
